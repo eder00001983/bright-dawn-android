@@ -1,0 +1,68 @@
+// The Android app: SDL's activity (its Java side is copied in from SDL's
+// release by the build, see .github/workflows/android.yml) around libmain.so,
+// which is this repository's CMakeLists.txt built for Android.
+plugins {
+    id 'com.android.application'
+}
+
+def bdBuildId = (project.findProperty('bdBuildId') ?: 'dev').toString()
+def bdCommit = (project.findProperty('bdCommit') ?: '').toString()
+def bdVersionCode = (project.findProperty('bdVersionCode') ?: '1').toString().toInteger()
+def bdCompileSdk = (project.findProperty('bdCompileSdk') ?: '35').toString().toInteger()
+
+android {
+    namespace 'org.brightdawn.android'
+    compileSdk bdCompileSdk
+    ndkVersion '27.2.12479018'
+
+    defaultConfig {
+        applicationId 'org.brightdawn.android'
+        minSdk 28
+        // 28 on purpose: from 29 on the system forbids running code from the
+        // app's writable folders, which is where the game library is loaded
+        // from (src/runtime/game_library_host.cpp).
+        targetSdk 28
+        versionCode bdVersionCode
+        versionName "0.1.0-${bdBuildId}"
+
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+        externalNativeBuild {
+            cmake {
+                arguments "-DANDROID_STL=c++_static",
+                          "-DBD_BUILD_TESTS=OFF",
+                          "-DBD_BUILD_APP=ON",
+                          "-DBD_BUILD_ID=${bdBuildId}",
+                          "-DBD_COMMIT=${bdCommit}"
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path file('../../CMakeLists.txt')
+            version '3.22.1'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            debuggable false
+            // Signed with the debug key: good for installing on your own
+            // phone, not for a store.
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}

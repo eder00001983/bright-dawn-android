@@ -1,0 +1,189 @@
+# Test support: a synthetic ROM builder and reference encoders. No game data is
+# involved; every ROM the tests use is generated here.
+add_library(bd_test_support STATIC codecs.cpp rom_builder.cpp)
+target_include_directories(bd_test_support PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(bd_test_support PUBLIC bd_rom)
+
+add_executable(bd_tests
+  test_main.cpp
+  test_assets.cpp
+  test_audio.cpp
+  test_sdat.cpp
+  test_checksum.cpp
+  test_machine_code_changes.cpp
+  test_machine_interrupts.cpp
+  test_compression.cpp
+  test_arm9_bus.cpp
+  test_arm9_io.cpp
+  test_bios.cpp
+  test_cartridge.cpp
+  test_dma.cpp
+  test_display.cpp
+  test_display_engine.cpp
+  test_geometry_engine.cpp
+  test_geometry_lighting.cpp
+  test_geometry_polygons.cpp
+  test_polygon_outline.cpp
+  test_polygon_renderer.cpp
+  test_console.cpp
+  test_program.cpp
+  test_save_keeper.cpp
+  test_save_memory.cpp
+  test_sequence_player.cpp
+  test_sound_driver.cpp
+  test_sound_hardware.cpp
+  test_sound_interpolation.cpp
+  test_second_processor.cpp
+  test_problem_report.cpp
+  test_save_summary.cpp
+  test_update_check.cpp
+  test_workers.cpp
+  test_opening_skip.cpp
+  test_stick_walk.cpp
+  test_settings.cpp
+  test_system_control.cpp
+  test_timing.cpp
+  test_user_settings.cpp
+  test_video_memory.cpp
+  test_font.cpp
+  test_formats.cpp
+  test_debug_tools.cpp
+  test_frame_log.cpp
+  test_frontend.cpp
+  test_wide_hud.cpp
+  test_keypad.cpp
+  test_log.cpp
+  test_math_unit.cpp
+  test_narc.cpp
+  test_rom.cpp
+)
+target_compile_definitions(bd_tests PRIVATE BD_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data")
+target_link_libraries(bd_tests PRIVATE bd_test_support bd_audio bd_platform bd_nds bd_gfx bd_input bd_game bd_ui bd_assets bd_debug)
+add_test(NAME unit COMMAND bd_tests)
+
+# End-to-end checks of the command-line tool against a generated ROM.
+add_executable(make_test_rom make_test_rom.cpp)
+target_link_libraries(make_test_rom PRIVATE bd_test_support)
+
+set(BD_TEST_DIR ${CMAKE_CURRENT_BINARY_DIR}/cli)
+add_test(NAME cli_make_rom
+  COMMAND make_test_rom ${BD_TEST_DIR}/dark_dawn_like.nds ${BD_TEST_DIR}/other_game.nds)
+set_tests_properties(cli_make_rom PROPERTIES FIXTURES_SETUP test_roms)
+
+function(bd_cli_test name)
+  add_test(NAME ${name} COMMAND bdtool ${ARGN})
+  set_tests_properties(${name} PROPERTIES FIXTURES_REQUIRED test_roms)
+endfunction()
+
+# Every report must name the build that produced it.
+bd_cli_test(cli_reports_its_build info ${BD_TEST_DIR}/dark_dawn_like.nds)
+set_tests_properties(cli_reports_its_build PROPERTIES
+  PASS_REGULAR_EXPRESSION "bdtool [0-9]+[.][0-9]+[.][0-9]+-[a-z0-9.]+( [(][0-9a-f]+[)])?\nFile:")
+
+bd_cli_test(cli_validate validate ${BD_TEST_DIR}/dark_dawn_like.nds)
+set_tests_properties(cli_validate PROPERTIES PASS_REGULAR_EXPRESSION "OK: Golden Sun: Dark Dawn")
+
+bd_cli_test(cli_validate_other_game validate ${BD_TEST_DIR}/other_game.nds)
+set_tests_properties(cli_validate_other_game PROPERTIES
+  WILL_FAIL FALSE PASS_REGULAR_EXPRESSION "not Golden Sun: Dark Dawn")
+
+bd_cli_test(cli_validate_missing validate ${BD_TEST_DIR}/does_not_exist.nds)
+set_tests_properties(cli_validate_missing PROPERTIES PASS_REGULAR_EXPRESSION "does not exist")
+
+bd_cli_test(cli_info info ${BD_TEST_DIR}/dark_dawn_like.nds)
+set_tests_properties(cli_info PROPERTIES PASS_REGULAR_EXPRESSION "Compressed:   yes")
+
+bd_cli_test(cli_list list ${BD_TEST_DIR}/dark_dawn_like.nds)
+set_tests_properties(cli_list PROPERTIES PASS_REGULAR_EXPRESSION "data/model/hero.nsbmd")
+
+bd_cli_test(cli_survey survey ${BD_TEST_DIR}/dark_dawn_like.nds)
+set_tests_properties(cli_survey PROPERTIES PASS_REGULAR_EXPRESSION "LZ10 > NSBMD")
+
+# The survey must look through 0x40 compression and into archives.
+bd_cli_test(cli_survey_archives survey ${BD_TEST_DIR}/dark_dawn_like.nds)
+set_tests_properties(cli_survey_archives PROPERTIES
+  PASS_REGULAR_EXPRESSION "2 archive.s. opened, 4 member.s..*LZ40 > NSBTX +1 ")
+
+bd_cli_test(cli_survey_layers survey ${BD_TEST_DIR}/dark_dawn_like.nds)
+set_tests_properties(cli_survey_layers PROPERTIES
+  PASS_REGULAR_EXPRESSION "LZ40 > LZ40 > NSBTX +1 ")
+
+# Overlays stored as LZ40 without a flag in the overlay table must be decoded.
+bd_cli_test(cli_info_overlays info ${BD_TEST_DIR}/dark_dawn_like.nds)
+set_tests_properties(cli_info_overlays PROPERTIES
+  PASS_REGULAR_EXPRESSION "2 LZ40, 1 BLZ, 2 uncompressed.*5 of 5 decode to exactly")
+
+bd_cli_test(cli_extract extract ${BD_TEST_DIR}/dark_dawn_like.nds --code --out ${BD_TEST_DIR}/out)
+set_tests_properties(cli_extract PROPERTIES PASS_REGULAR_EXPRESSION "Wrote [0-9]+ file"
+  FIXTURES_SETUP extracted_code)
+
+# Only the program code: what the game builder needs, and none of the files.
+bd_cli_test(cli_extract_code_only extract ${BD_TEST_DIR}/dark_dawn_like.nds --code-only --out ${BD_TEST_DIR}/code_only)
+set_tests_properties(cli_extract_code_only PROPERTIES PASS_REGULAR_EXPRESSION "Wrote [0-9]+ file"
+  FIXTURES_SETUP code_only)
+add_test(NAME cli_extract_code_only_has_code
+  COMMAND ${CMAKE_COMMAND} -E cat ${BD_TEST_DIR}/code_only/code/manifest.txt)
+set_tests_properties(cli_extract_code_only_has_code PROPERTIES FIXTURES_REQUIRED code_only
+  PASS_REGULAR_EXPRESSION "arm9 load=0x")
+add_test(NAME cli_extract_code_only_has_no_files
+  COMMAND ${CMAKE_COMMAND} -DPATH=${BD_TEST_DIR}/code_only/files -P ${CMAKE_CURRENT_SOURCE_DIR}/expect_absent.cmake)
+set_tests_properties(cli_extract_code_only_has_no_files PROPERTIES FIXTURES_REQUIRED code_only)
+bd_cli_test(cli_extract_code_only_takes_no_names extract ${BD_TEST_DIR}/dark_dawn_like.nds --code-only
+  --out ${BD_TEST_DIR}/code_only_named data/model/hero.nsbmd)
+set_tests_properties(cli_extract_code_only_takes_no_names PROPERTIES PASS_REGULAR_EXPRESSION "takes no file names")
+
+# The code manifest written next to the extracted program files.
+add_test(NAME cli_extract_manifest
+  COMMAND ${CMAKE_COMMAND} -E cat ${BD_TEST_DIR}/out/code/manifest.txt)
+set_tests_properties(cli_extract_manifest PROPERTIES FIXTURES_REQUIRED extracted_code
+  PASS_REGULAR_EXPRESSION "arm9 load=0x02000000 entry=0x02000800 file=arm9.bin.*arm7 load=0x02380000 entry=0x02380000.*overlay9 id=2 load=0x02180000 size=1792 bss=256 init_start=0x02180000 init_end=0x02180004 file=overlay9_0002.bin.*bios9 load=0xffff0000 entry=0xffff0018 file=bios9.bin")
+
+bd_cli_test(cli_extract_missing_path extract ${BD_TEST_DIR}/dark_dawn_like.nds
+  --out ${BD_TEST_DIR}/out no/such/file.bin)
+set_tests_properties(cli_extract_missing_path PROPERTIES
+  PASS_REGULAR_EXPRESSION "no such file in the ROM")
+
+# The boot trace on the synthetic ROM, whose "program" is generated bytes: it
+# must load, run to its limit or to something unimplemented, and report.
+bd_cli_test(cli_boot_rom boot ${BD_TEST_DIR}/dark_dawn_like.nds --instructions 2000)
+set_tests_properties(cli_boot_rom PROPERTIES
+  PASS_REGULAR_EXPRESSION "Program: ARM9 [0-9]+ bytes at 0x02000000, entry 0x02000800, 5 overlays, header available.*Stopped: .*Cartridge: inserted")
+
+# The same from the directory `extract --code` wrote.
+bd_cli_test(cli_boot_directory boot ${BD_TEST_DIR}/out/code --instructions 2000)
+set_tests_properties(cli_boot_directory PROPERTIES FIXTURES_REQUIRED extracted_code
+  PASS_REGULAR_EXPRESSION "Program: ARM9 [0-9]+ bytes at 0x02000000, entry 0x02000800, 5 overlays, header not available.*Stopped: .*Cartridge: none")
+
+bd_cli_test(cli_boot_missing boot ${BD_TEST_DIR}/does_not_exist.nds)
+set_tests_properties(cli_boot_missing PROPERTIES PASS_REGULAR_EXPRESSION "does not exist")
+
+add_subdirectory(guest)
+
+# The window program starts and names its build. (What it shows is checked
+# through the libraries it is made of; opening a window needs a screen.)
+if(TARGET bright-dawn)
+  add_test(NAME app_reports_its_build COMMAND bright-dawn --version)
+  set_tests_properties(app_reports_its_build PROPERTIES
+    PASS_REGULAR_EXPRESSION "^bright-dawn [0-9]+[.][0-9]+[.][0-9]+-[a-z0-9.]+( [(][0-9a-f]+[)])?\n$")
+endif()
+
+# The graphics hardware's 3D drawing against the processor's, on a Vulkan
+# device if there is one (else skipped).
+if(BD_BUILD_APP)
+  add_executable(bd_gpu_tests test_main.cpp test_hardware_3d.cpp test_frame_overlay.cpp)
+  target_link_libraries(bd_gpu_tests PRIVATE bd_app)
+  # It loads the system's Vulkan driver, so it must use the system's C
+  # library, as the window does (BD_STATIC_RUNTIME).
+  set_target_properties(bd_gpu_tests PROPERTIES BD_SYSTEM_LIBC ON)
+  add_test(NAME gpu COMMAND bd_gpu_tests)
+  set_tests_properties(gpu PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+
+# A 3D scene dumped from the game (bright-dawn --dump-3d), drawn by the
+# processor and the graphics hardware and compared. Not a test: it needs a
+# dump, which holds the game's textures and is never in the repository.
+if(BD_BUILD_APP)
+  add_executable(bd_scene_check scene_check.cpp)
+  target_link_libraries(bd_scene_check PRIVATE bd_app)
+  set_target_properties(bd_scene_check PROPERTIES BD_SYSTEM_LIBC ON)
+endif()

@@ -1,0 +1,115 @@
+name: Android
+
+# Builds the Android app (an APK) and the tools for making the game library on
+# a computer (docs/ANDROID.md). Run it from the Actions tab (Run workflow), or
+# by pushing to a branch called android. Nothing of the game is involved: the
+# game library is made from your own ROM, on your own computer.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['android', 'android-*']
+
+permissions:
+  contents: read
+
+env:
+  SDL_VERSION: 3.4.12
+  SDL_SHA256: f07b958a9ac5020fb7a44cadb957f658b2149c3c8abb4f63145fac9303249db7
+  NDK_VERSION: 27.2.12479018
+  # The app and the game library must carry the same version label, or the
+  # app will not load the library.
+  BD_BUILD_ID: android.${{ github.run_number }}
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: SDL's Java side
+        id: sdl
+        run: |
+          curl -fsSL -o sdl.tar.gz "https://github.com/libsdl-org/SDL/releases/download/release-${SDL_VERSION}/SDL3-${SDL_VERSION}.tar.gz"
+          echo "${SDL_SHA256}  sdl.tar.gz" | sha256sum -c -
+          tar xf sdl.tar.gz
+          activity=$(find "SDL3-${SDL_VERSION}" -name SDLActivity.java | head -1)
+          test -n "$activity" || { echo "SDLActivity.java is not in SDL's release"; exit 1; }
+          mkdir -p android/app/src/main/java/org/libsdl/app
+          cp "$(dirname "$activity")"/*.java android/app/src/main/java/org/libsdl/app/
+          # The compile SDK that SDL's own Android project asks for.
+          gradle_file=$(find "SDL3-${SDL_VERSION}/android-project" -name build.gradle -path '*app*' | head -1)
+          sdk=$(grep -hoE 'compileSdk(Version)?[ =]+[0-9]+' "$gradle_file" 2>/dev/null | grep -oE '[0-9]+$' | head -1 || true)
+          echo "compile_sdk=${sdk:-35}" >> "$GITHUB_OUTPUT"
+          echo "SDL's compile SDK: ${sdk:-35}"
+
+      - name: Android SDK components
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null || true
+          "$sdkmanager" "ndk;${NDK_VERSION}" "cmake;3.22.1" "platforms;android-${{ steps.sdl.outputs.compile_sdk }}"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+
+      - name: Build the APK
+        run: |
+          gradle -p android assembleRelease --stacktrace \
+            -PbdBuildId="${BD_BUILD_ID}" \
+            -PbdCommit="${GITHUB_SHA::7}" \
+            -PbdVersionCode="${{ github.run_number }}" \
+            -PbdCompileSdk="${{ steps.sdl.outputs.compile_sdk }}"
+
+      - name: Name the APK
+        run: |
+          mkdir -p out
+          cp android/app/build/outputs/apk/release/*.apk "out/bright-dawn-${BD_BUILD_ID}.apk"
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bright-dawn-apk
+          path: out/*.apk
+
+      # When the build fails, what the native build said is in here.
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: android-native-build-logs
+          path: |
+            android/app/.cxx/**/*.log
+            android/app/.cxx/**/*.txt
+            android/app/.cxx/**/*.json
+          if-no-files-found: ignore
+
+  # The program for the computer, with the builder that makes the game library
+  # (tools/android/make-game-library.sh). Same version label as the app.
+  host-tools:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: SDL's build dependencies
+        run: >
+          sudo apt-get update && sudo apt-get install -y
+          libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev
+          libwayland-dev libxkbcommon-dev wayland-protocols libegl-dev libgl-dev libdrm-dev libgbm-dev
+          libudev-dev libdbus-1-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libdecor-0-dev
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBD_STATIC_RUNTIME=ON -DBD_BUILD_TESTS=OFF \
+            -DBD_BUILD_ID="${BD_BUILD_ID}" -DBD_COMMIT="${GITHUB_SHA::7}"
+          cmake --build build --config Release --target bright-dawn
+          cmake --install build --config Release --prefix package/bright-dawn
+          cp tools/android/make-game-library.sh package/bright-dawn/
+          tar czf bright-dawn-host-linux-x86_64.tar.gz -C package bright-dawn
+          package/bright-dawn/bright-dawn --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bright-dawn-host-tools
+          path: bright-dawn-host-linux-x86_64.tar.gz

@@ -1,0 +1,44 @@
+# Build output
+/build/
+/build-*/
+/out/
+compile_commands.json
+
+# Game data must never be committed. Users supply their own ROM; extracted
+# assets belong in the per-user data directory, not in the repository.
+*.nds
+*.srl
+*.sav
+*.dsv
+/extracted/
+/romfs/
+# A 3D scene dumped from the game (--dump-3d) holds its textures.
+*.scene
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Program code extracted from a ROM, and anything translated from it, is the
+# game's copyrighted code. It belongs in the user data directory.
+arm9.bin
+arm7.bin
+overlay9_*.bin
+overlay7_*.bin
+
+# Python
+__pycache__/
+*.pyc
+
+# The code map graphify makes (see docs/DEVELOPMENT.md); made again in seconds.
+graphify-out/
+
+# Android app (android/, docs/ANDROID.md): build output, and SDL's Java side,
+# which the build copies in from SDL's release.
+/android/.gradle/
+/android/app/build/
+/android/app/.cxx/
+/android/app/src/main/java/org/libsdl/
+/android/local.properties
